@@ -107,6 +107,9 @@ fun HomeScreen(
     var showPrinterManager by remember { mutableStateOf(false) }
 
     val powerDevices = uiState.powerDevices
+    // Power-Geräte (u. a. für den Licht-Button) je Drucker einmal laden – das Polling
+    // überspringt sie während des Drucks und bei aktiver WebSocket-Verbindung.
+    LaunchedEffect(uiState.selectedPrinterId) { viewModel.refreshPowerDevices() }
     val isPowerOn = powerDevices.any { it.status == "on" }
     val isPrinting = uiState.printerState == "printing" || uiState.printerState == "paused"
     val isLandscapeTop = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -320,6 +323,14 @@ fun HomeScreen(
                 }
 
                 val BewegenHeaderBlock: @Composable () -> Unit = {
+                    // Licht bevorzugt über ein Moonraker-Power-Gerät schalten (Rinkhals meldet
+                    // beim Kobra S1 "chamber_light", beim K3 "head_light"); sonst Makro-Fallback.
+                    val lightDevice = powerDevices.firstOrNull { it.name == "chamber_light" || it.name == "head_light" }
+                        ?: powerDevices.firstOrNull { d ->
+                            val n = d.name.lowercase()
+                            ("light" in n || "licht" in n) && "camera" !in n
+                        }
+                    val isLightOn = lightDevice?.let { it.status == "on" } ?: lightOn
                     SectionHeader(title = "Bewegen") {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -329,18 +340,22 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .size(30.dp)
                                     .clip(CircleShape)
-                                    .background(if (lightOn) AccentYellow.copy(alpha = 0.15f) else Color(0xFF2A2A2A))
+                                    .background(if (isLightOn) AccentYellow.copy(alpha = 0.15f) else Color(0xFF2A2A2A))
                                     .clickable {
-                                        val next = !lightOn
-                                        lightOn = next
-                                        viewModel.sendGcode(if (next) "LICHT_EIN" else "LICHT_AUS")
+                                        val next = !isLightOn
+                                        if (lightDevice != null) {
+                                            viewModel.togglePowerDevice(lightDevice.name, next)
+                                        } else {
+                                            lightOn = next
+                                            viewModel.sendGcode(if (next) "LICHT_EIN" else "LICHT_AUS")
+                                        }
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    if (lightOn) Icons.Default.Lightbulb else Icons.Default.LightbulbCircle,
+                                    if (isLightOn) Icons.Default.Lightbulb else Icons.Default.LightbulbCircle,
                                     contentDescription = "Licht an/aus",
-                                    tint = if (lightOn) AccentYellow else OnSurfaceDim.copy(alpha = 0.5f),
+                                    tint = if (isLightOn) AccentYellow else OnSurfaceDim.copy(alpha = 0.5f),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -3211,7 +3226,7 @@ fun TimelapseBrowserDialog(
                             ) {
                                 Icon(Icons.Default.Movie, contentDescription = null, tint = OnSurfaceDim, modifier = Modifier.size(40.dp))
                                 Text("Keine Zeitraffer vorhanden", color = OnSurfaceDim, fontSize = 14.sp)
-                                Text("Sie erscheinen hier, sobald das moonraker-timelapse Plugin Videos gerendert hat.",
+                                Text("Sie erscheinen hier, sobald das moonraker-timelapse Plugin bzw. die Anycubic-Firmware Videos erstellt hat.",
                                     color = OnSurfaceDim.copy(alpha = 0.7f), fontSize = 12.sp, textAlign = TextAlign.Center)
                             }
                         else ->

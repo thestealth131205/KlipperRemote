@@ -164,7 +164,7 @@ data class PrintFile(
 
 // Ein fertig gerendertes Zeitraffer-Video (moonraker-timelapse Plugin)
 data class Timelapse(
-    val path: String,          // relativer Pfad innerhalb des timelapse-Roots
+    val path: String,          // Moonraker-Pfad inkl. Root, z. B. "timelapse/x.mp4" oder "gcodes/Time-lapse-Video/x.mp4"
     val modified: Long = 0L,
     val size: Long = 0L
 ) {

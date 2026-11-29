@@ -35,6 +35,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+// Ordner der Anycubic-Stock-Firmware im gcodes-Root (Symlink auf /useremain/app/gk/Time-lapse-Video)
+private const val ANYCUBIC_TIMELAPSE_DIR = "Time-lapse-Video"
+
 class KlipperClient(private val config: KlipperConfig) {
 
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -585,46 +588,98 @@ class KlipperClient(private val config: KlipperConfig) {
         resp.body?.bytes() ?: error("Leerer Snapshot")
     }
 
-    // ── Zeitraffer (moonraker-timelapse Plugin) ───────────────────────────────
-    // Fertig gerenderte Videos liegen im virtuellen Root "timelapse". Es wird nur
-    // bei Bedarf (Öffnen des Browsers) genau EINE Listen-Anfrage gestellt – kein
-    // Polling –, um den Klipper-Host zu schonen.
+    // ── Zeitraffer ────────────────────────────────────────────────────────────
+    // Standard: moonraker-timelapse Plugin, Videos liegen im virtuellen Root "timelapse".
+    // Anycubic Kobra (Rinkhals, erkennbar an der Moonraker-Komponente "kobra"): die
+    // Stock-Firmware speichert ihre Zeitraffer in /useremain/app/gk/Time-lapse-Video.
+    // Moonraker gibt diesen Ordner nur frei, wenn er per Symlink im gcodes-Root liegt:
+    //   ln -s /useremain/app/gk/Time-lapse-Video /useremain/app/gk/gcodes/Time-lapse-Video
+    // Es wird nur bei Bedarf (Öffnen des Browsers) abgefragt – kein Polling –, um den
+    // Klipper-Host zu schonen.
     suspend fun getTimelapses(): List<Timelapse> = withContext(Dispatchers.IO) {
+        if (isAnycubicKobra()) getAnycubicTimelapses() else getPluginTimelapses()
+    }
+
+    private fun isAnycubicKobra(): Boolean = try {
+        val req = Request.Builder().url("$baseUrl/server/info").get().build()
+        client.newCall(req).execute().use { resp ->
+            val body = resp.body?.string() ?: return false
+            val components = JSONObject(body).optJSONObject("result")?.optJSONArray("components")
+                ?: return false
+            (0 until components.length()).any { components.optString(it) == "kobra" }
+        }
+    } catch (e: Exception) {
+        false
+    }
+
+    private fun isVideoFile(path: String): Boolean {
+        val lower = path.lowercase()
+        return lower.endsWith(".mp4") || lower.endsWith(".mkv") ||
+            lower.endsWith(".avi") || lower.endsWith(".mov")
+    }
+
+    private fun getPluginTimelapses(): List<Timelapse> {
         try {
             val req = Request.Builder().url("$baseUrl/server/files/list?root=timelapse").get().build()
             val resp = client.newCall(req).execute()
-            if (!resp.isSuccessful) return@withContext emptyList()
-            val body = resp.body?.string() ?: return@withContext emptyList()
+            if (!resp.isSuccessful) return emptyList()
+            val body = resp.body?.string() ?: return emptyList()
             val json = JSONObject(body)
-            val result = json.optJSONArray("result") ?: return@withContext emptyList()
+            val result = json.optJSONArray("result") ?: return emptyList()
             val items = mutableListOf<Timelapse>()
             for (i in 0 until result.length()) {
                 val obj = result.optJSONObject(i) ?: continue
                 val path = obj.optString("path", obj.optString("filename", ""))
                 if (path.isBlank()) continue
                 // Nur Video-Dateien anzeigen (Plugin legt auch Frame-Ordner an)
-                val lower = path.lowercase()
-                if (!lower.endsWith(".mp4") && !lower.endsWith(".mkv") &&
-                    !lower.endsWith(".avi") && !lower.endsWith(".mov")) continue
+                if (!isVideoFile(path)) continue
                 items.add(
                     Timelapse(
-                        path = path,
+                        path = "timelapse/$path",
                         modified = (obj.optDouble("modified", 0.0) * 1000).toLong(),
                         size = obj.optLong("size", 0L)
                     )
                 )
             }
-            items.sortedByDescending { it.modified }
+            return items.sortedByDescending { it.modified }
         } catch (e: Exception) {
-            emptyList()
+            return emptyList()
         }
     }
 
-    // Voll-URL eines Zeitraffer-Videos (zum Abspielen/Streamen)
-    fun timelapseUrl(path: String): String {
-        val encoded = URLEncoder.encode(path, "UTF-8").replace("+", "%20")
-        return "$baseUrl/server/files/timelapse/$encoded"
+    private fun getAnycubicTimelapses(): List<Timelapse> {
+        val dir = "gcodes/$ANYCUBIC_TIMELAPSE_DIR"
+        val req = Request.Builder().url("$baseUrl/server/files/directory?path=${encodePath(dir)}").get().build()
+        val resp = client.newCall(req).execute()
+        if (!resp.isSuccessful) {
+            error("Anycubic-Zeitrafferordner ist in Moonraker nicht freigegeben. Auf dem Drucker ausführen: " +
+                "ln -s /useremain/app/gk/Time-lapse-Video /useremain/app/gk/gcodes/Time-lapse-Video")
+        }
+        val body = resp.body?.string() ?: return emptyList()
+        val files = JSONObject(body).optJSONObject("result")?.optJSONArray("files") ?: return emptyList()
+        val items = mutableListOf<Timelapse>()
+        for (i in 0 until files.length()) {
+            val obj = files.optJSONObject(i) ?: continue
+            val name = obj.optString("filename", "")
+            // Neben den Videos legt die Firmware Vorschaubilder (.jpg) ab
+            if (name.isBlank() || !isVideoFile(name)) continue
+            items.add(
+                Timelapse(
+                    path = "$dir/$name",
+                    modified = (obj.optDouble("modified", 0.0) * 1000).toLong(),
+                    size = obj.optLong("size", 0L)
+                )
+            )
+        }
+        return items.sortedByDescending { it.modified }
     }
+
+    // Pfadsegmente einzeln kodieren, damit "/" als Trenner erhalten bleibt
+    private fun encodePath(path: String): String =
+        path.split('/').joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+
+    // Voll-URL eines Zeitraffer-Videos (zum Abspielen/Streamen)
+    fun timelapseUrl(path: String): String = "$baseUrl/server/files/${encodePath(path)}"
 
     // Auth-Header (für den ExoPlayer beim Streamen erforderlich)
     fun authHeaders(): Map<String, String> {
@@ -641,9 +696,8 @@ class KlipperClient(private val config: KlipperConfig) {
     // Zeitraffer löschen
     suspend fun deleteTimelapse(path: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val encoded = URLEncoder.encode(path, "UTF-8").replace("+", "%20")
             val req = Request.Builder()
-                .url("$baseUrl/server/files/timelapse/$encoded")
+                .url(timelapseUrl(path))
                 .delete()
                 .build()
             val resp = client.newCall(req).execute()
