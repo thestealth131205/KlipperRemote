@@ -4180,6 +4180,7 @@ fun TuningDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 TuningAdjustRow("Geschwindigkeit",  tuningData.speedFactor,    "%", 5, 10,  500, onSetSpeed)
+                SpeedModeRow(speedFactor = tuningData.speedFactor, onSetSpeed = onSetSpeed)
                 TuningAdjustRow("Durchflussrate",   tuningData.extrudeFactor,  "%", 5, 10,  200, onSetFlow)
                 TuningAdjustRow("Lüfter (Kühlung)", tuningData.partCoolingFan, "%", 5,  0,  100, onSetPartFan)
                 tuningData.fans.forEach { fan ->
@@ -4196,6 +4197,47 @@ fun TuningDialog(
             }
         }
     )
+}
+
+// Entspricht den Anycubic-Geschwindigkeitsmodi am Display (api.cfg: speed_mode_limit
+// stable_mode=50, standard_mode=100, sport_mode=130) — technisch identisch zu M220.
+@Composable
+private fun SpeedModeRow(
+    speedFactor: Int,
+    onSetSpeed: (Int) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        listOf("Ruhig" to 50, "Standard" to 100, "Sport" to 130).forEach { (label, percent) ->
+            val active = speedFactor == percent
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (active) AccentYellow else Color(0xFF2A2A2A),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onSetSpeed(percent) }
+            ) {
+                Column(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        label,
+                        color = if (active) Color.Black else OnSurface,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "$percent %",
+                        color = if (active) Color.Black else OnSurfaceDim,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
