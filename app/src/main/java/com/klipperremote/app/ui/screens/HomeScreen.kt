@@ -1949,6 +1949,37 @@ fun MultiFilamentSection(
                 )
             }
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.Thermostat,
+                contentDescription = null,
+                tint = OnSurfaceDim,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "${mmuData.dryer.currentTemp}°C",
+                color = OnSurfaceDim,
+                fontSize = 12.sp
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Icon(
+                Icons.Default.WaterDrop,
+                contentDescription = null,
+                tint = OnSurfaceDim,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "${mmuData.dryer.humidity}%",
+                color = OnSurfaceDim,
+                fontSize = 12.sp
+            )
+        }
     }
 
     if (showDryerDialog) {
